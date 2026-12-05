@@ -67,6 +67,25 @@ python build_exe.py
 
 产物在 `dist/StudioBrightnessTray.exe`，单文件、自带图标，可直接分发。
 
+## Lume 控制中心集成（便携版）
+
+如果使用 [Lume](https://github.com/HloongDev/Lumedesktop)，可以让 Lume 控制中心自带的「显示器亮度」滑块直接控制 Studio Display（Lume 原生只支持 DDC/CI 和 WMI，对 Studio Display 无效）。
+
+无需改 Lume 任何文件，仓库 `portable/` 下提供了单文件便携安装器：
+
+```
+StudioBrightnessLumeSetup.exe              # 一键安装（自动探测 Lume 目录）
+StudioBrightnessLumeSetup.exe status       # 查看安装状态
+StudioBrightnessLumeSetup.exe uninstall    # 完整卸载，还原所有改动
+```
+
+安装内容（无需管理员权限）：
+
+1. **桥接服务** `StudioBrightnessBridge.exe` 安装到 `%LOCALAPPDATA%\StudioBrightnessBridge`，注册开机自启并启动。服务通过 USB HID 读写亮度，对外提供 `127.0.0.1:37821` HTTP 接口和文件通道。
+2. **dxva2 代理 DLL** 放到 Lume 目录。Lume 调用 `GetMonitorBrightness` / `SetMonitorBrightness` 时被代理拦截并转发给桥接服务。若目录已有同名 DLL 会先备份为 `.backup`。
+
+安装完成后重启 Lume，控制中心亮度滑块即生效。构建方式：`python build_portable.py`（需要 PyInstaller 与 TinyCC）。
+
 ## 工作原理
 
 Studio Display 通过 USB 暴露一个厂商自定义的 HID 接口（VID `0x05AC`、interface `7`）。向其发送 7 字节的 Feature Report（Report ID `1` + 4 字节小端亮度原值 + 2 字节填充）即可设置亮度，读取同名 Report 可获取当前亮度。
@@ -82,8 +101,15 @@ studio-brightness-tray/
 ├── tray_win.py         # Windows 原生托盘
 ├── tray_mac.py         # macOS 菜单栏
 ├── tray_linux.py       # Linux 状态栏
+├── lume_bridge.py      # Lume 桥接服务（HTTP + 文件通道）
+├── dxva2_proxy.c       # dxva2 代理 DLL（拦截 Lume 亮度调用）
+├── portable_setup.py   # Lume 集成单文件安装器
+├── build_bridge.py     # 桥接服务打包脚本
+├── build_proxy.py      # 代理 DLL 构建脚本
+├── build_portable.py   # 便携安装器打包脚本
+├── portable/           # 便携版发行包（zip）
 ├── assets/             # 图标资源
-├── build_exe.py        # Windows 打包脚本
+├── build_exe.py        # Windows 托盘打包脚本
 └── README.md
 ```
 

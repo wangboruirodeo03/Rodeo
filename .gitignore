@@ -10,5 +10,9 @@ build/
 *.spec
 dist/
 
+# Built binaries (shipped via portable/ zip instead)
+*.dll
+*.exe
+
 # Debug logs
 tray_debug.log
