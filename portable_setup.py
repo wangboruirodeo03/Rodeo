@@ -11,8 +11,13 @@ What "install" does (per-user, no admin rights):
      and registers a HKCU Run entry so it starts at sign-in, then starts it.
      The bridge reads/writes the Apple Studio Display over USB HID and serves
      http://127.0.0.1:37821 plus a small file channel for the DLL proxy.
-  2. Drops dxva2.dll (our proxy) next to LumeShell.exe.  Lume loads it on the
-     next start; its brightness slider then drives the Studio Display.
+  2. Copies LumeDockTop.exe (the "Dock always on top" tray toggle) to the same
+     directory and registers its own HKCU Run entry.  Optional: skipped when
+     the exe is not bundled.
+  3. Drops dxva2.dll (our proxy) next to LumeShell.exe.  Lume loads it on the
+     next start; its brightness slider then drives the Studio Display, and the
+     DLL also keeps the Lume Dock above all windows while the tray toggle's
+     flag file exists.
      Any existing dxva2.dll there is backed up first.
 
 Nothing inside Lume is modified - delete the DLL (and restart Lume) to undo
@@ -28,6 +33,7 @@ import sys
 import time
 
 APP_NAME = "StudioBrightnessBridge"
+DOCK_TRAY_NAME = "LumeDockTop"
 SETUP_NAME = "StudioBrightnessLumeSetup"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -39,6 +45,7 @@ else:
     HERE = os.path.dirname(os.path.abspath(__file__))
 
 BRIDGE_SOURCE = os.path.join(HERE, APP_NAME + ".exe")
+DOCK_TRAY_SOURCE = os.path.join(HERE, DOCK_TRAY_NAME + ".exe")
 PROXY_SOURCE = os.path.join(HERE, "dxva2.dll")
 
 # Env overrides exist so the installer can be exercised in a sandbox.
@@ -47,6 +54,7 @@ INSTALL_DIR = HOME_OVERRIDE or os.path.join(
     os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), APP_NAME
 )
 BRIDGE_TARGET = os.path.join(INSTALL_DIR, APP_NAME + ".exe")
+DOCK_TRAY_TARGET = os.path.join(INSTALL_DIR, DOCK_TRAY_NAME + ".exe")
 
 LUME_CANDIDATES = (
     r"D:\lume",
@@ -190,6 +198,44 @@ def install_bridge(no_start: bool) -> bool:
     return True
 
 
+def install_dock_tray() -> bool:
+    """Install the 'Dock always on top' tray toggle (optional component)."""
+    if not os.path.isfile(DOCK_TRAY_SOURCE):
+        log("dock tray not bundled - skipping (brightness still works)")
+        return True
+    os.makedirs(INSTALL_DIR, exist_ok=True)
+    stop_dock_tray()
+    shutil.copy2(DOCK_TRAY_SOURCE, DOCK_TRAY_TARGET)
+    with open_run_key(True) as key:
+        import winreg
+
+        winreg.SetValueEx(key, DOCK_TRAY_NAME, 0, winreg.REG_SZ,
+                          '"%s"' % DOCK_TRAY_TARGET)
+    log("dock tray installed: %s" % DOCK_TRAY_TARGET)
+    log("dock tray autostart: HKCU\\%s\\%s" % (RUN_KEY, DOCK_TRAY_NAME))
+    subprocess.Popen(
+        [DOCK_TRAY_TARGET],
+        creationflags=0x00000008 | 0x00000200,  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+        close_fds=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return True
+
+
+def stop_dock_tray() -> None:
+    try:
+        subprocess.run(
+            ["taskkill", "/IM", DOCK_TRAY_NAME + ".exe", "/F"],
+            capture_output=True,
+            text=True,
+            creationflags=0x08000000,
+        )
+    except Exception:
+        pass
+
+
 def install_proxy(lume_dir: str | None) -> bool:
     if not lume_dir:
         log("error: Lume directory not found (use --lume-dir)")
@@ -241,6 +287,7 @@ def do_install(lume_dir: str | None, no_start: bool) -> int:
         return 0 if ok else 1
     log("Lume directory: %s" % resolved)
     ok = install_proxy(resolved) and ok
+    ok = install_dock_tray() and ok
     log("done.")
     return 0 if ok else 1
 
@@ -269,11 +316,17 @@ def remove_proxy(lume: str) -> bool:
 
 def do_uninstall(lume_dir: str | None) -> int:
     log("== removing Studio Display brightness integration ==")
+    stop_dock_tray()
     stop_bridge()
     try:
         with open_run_key(True) as key:
             import winreg
 
+            try:
+                winreg.DeleteValue(key, DOCK_TRAY_NAME)
+                log("dock tray autostart removed")
+            except FileNotFoundError:
+                pass
             winreg.DeleteValue(key, APP_NAME)
         log("autostart removed")
     except FileNotFoundError:
@@ -306,6 +359,22 @@ def do_status(lume_dir: str | None) -> int:
         pass
     log("bridge exe : %s" % ("installed" if installed else "not installed"))
     log("autostart  : %s" % ("registered" if run_value else "not registered"))
+    dock_installed = os.path.isfile(DOCK_TRAY_TARGET)
+    dock_run = None
+    try:
+        with open_run_key() as key:
+            import winreg
+
+            dock_run = winreg.QueryValueEx(key, DOCK_TRAY_NAME)[0]
+    except FileNotFoundError:
+        pass
+    flag = os.path.join(INSTALL_DIR, "dock_top.txt")
+    log("dock tray  : %s%s" % (
+        "installed" if dock_installed else "not installed",
+        ", autostart registered" if dock_run else "",
+    ))
+    log("dock top   : %s" % ("ON (always above all windows)" if os.path.exists(flag)
+                            else "off"))
     health = bridge_health(timeout=2.5) if installed else None
     if health is None:
         log("service    : not responding")

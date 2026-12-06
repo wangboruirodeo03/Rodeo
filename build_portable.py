@@ -18,6 +18,7 @@ NAME = "StudioBrightnessLumeSetup"
 
 def main() -> int:
     bridge = os.path.join(DIST, "StudioBrightnessBridge.exe")
+    dock_tray = os.path.join(DIST, "LumeDockTop.exe")
     proxy = os.path.join(HERE, "dxva2.dll")
     for path in (bridge, proxy):
         if not os.path.isfile(path):
@@ -35,6 +36,12 @@ def main() -> int:
         "--add-data", bridge + os.pathsep + ".",
         os.path.join(HERE, "portable_setup.py"),
     ]
+    if os.path.isfile(dock_tray):
+        cmd.insert(-1, "--add-data")
+        cmd.insert(-1, dock_tray + os.pathsep + ".")
+        print("embedding dock tray:", dock_tray)
+    else:
+        print("note: %s not built yet; the setup exe will skip the dock tray." % dock_tray)
     print(" ".join(cmd))
     result = subprocess.run(cmd, cwd=HERE)
     if result.returncode != 0:

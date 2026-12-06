@@ -82,9 +82,19 @@ StudioBrightnessLumeSetup.exe uninstall    # 完整卸载，还原所有改动
 安装内容（无需管理员权限）：
 
 1. **桥接服务** `StudioBrightnessBridge.exe` 安装到 `%LOCALAPPDATA%\StudioBrightnessBridge`，注册开机自启并启动。服务通过 USB HID 读写亮度，对外提供 `127.0.0.1:37821` HTTP 接口和文件通道。
-2. **dxva2 代理 DLL** 放到 Lume 目录。Lume 调用 `GetMonitorBrightness` / `SetMonitorBrightness` 时被代理拦截并转发给桥接服务。若目录已有同名 DLL 会先备份为 `.backup`。
+2. **Dock 置顶托盘** `LumeDockTop.exe` 安装到同一目录并注册自启。托盘图标一键开关「Dock 总在最前面」，开启后 Lume 桌面 Dock（含毛玻璃底板）浮于所有窗口之上；状态保存在 `dock_top.txt`。
+3. **dxva2 代理 DLL** 放到 Lume 目录。Lume 调用 `GetMonitorBrightness` / `SetMonitorBrightness` 时被代理拦截并转发给桥接服务。若目录已有同名 DLL 会先备份为 `.backup`。
 
 安装完成后重启 Lume，控制中心亮度滑块即生效。构建方式：`python build_portable.py`（需要 PyInstaller 与 TinyCC）。
+
+### Dock 始终置顶的实现
+
+Lume 会主动把桌面 Dock 压回应用窗口之下，并且其窗口过程（`WM_WINDOWPOSCHANGING`）会改写一切外部置顶调用，普通 `SetWindowPos(HWND_TOPMOST)` 无效。代理 DLL 因此在 Lume 进程内做了两件事：
+
+1. **子类化 Dock 窗口**：通过 `WH_GETMESSAGE` 钩子进入 Dock 窗口线程，替换窗口过程；开关开启时拦截 `WM_WINDOWPOSCHANGING` 并强制 `HWND_TOPMOST`，绕过 Lume 的层级重写，另由 watcher 线程每秒补偿置顶。
+2. **IAT Hook**：patch 全进程模块导入表中的 `user32!SetWindowPos`，丢弃针对 Dock 窗口的降层调用作为双重保险。
+
+关闭开关时恢复原窗口过程与正常层级，行为与 Lume 原生完全一致。
 
 ## 工作原理
 
@@ -102,10 +112,12 @@ studio-brightness-tray/
 ├── tray_mac.py         # macOS 菜单栏
 ├── tray_linux.py       # Linux 状态栏
 ├── lume_bridge.py      # Lume 桥接服务（HTTP + 文件通道）
-├── dxva2_proxy.c       # dxva2 代理 DLL（拦截 Lume 亮度调用）
+├── LumeDockTop.py      # Dock 置顶托盘开关
+├── dxva2_proxy.c       # dxva2 代理 DLL（亮度转发 + Dock 置顶 hook）
 ├── portable_setup.py   # Lume 集成单文件安装器
 ├── build_bridge.py     # 桥接服务打包脚本
 ├── build_proxy.py      # 代理 DLL 构建脚本
+├── build_dock_top.py   # Dock 置顶托盘打包脚本
 ├── build_portable.py   # 便携安装器打包脚本
 ├── portable/           # 便携版发行包（zip）
 ├── assets/             # 图标资源

@@ -20,7 +20,8 @@ def main() -> int:
         print("tinycc is required: pip install tinycc")
         return 1
     compiler = tinycc.find_tcc_path()
-    cmd = [compiler, "-shared", "-rdynamic", "-o", TARGET, SOURCE, "-lkernel32"]
+    cmd = [compiler, "-shared", "-rdynamic", "-o", TARGET, SOURCE,
+           "-lkernel32", "-luser32"]
     print(" ".join(cmd))
     result = subprocess.run(cmd, cwd=HERE)
     if result.returncode:
